@@ -3,6 +3,8 @@ import React, { useState, useMemo, useEffect, Suspense } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { nanoid } from 'nanoid';
+import AuthModal from '@/components/AuthModal';
+import SettingsModal, { UserSettingsData } from '@/components/SettingsModal';
 import { 
   Building2, 
   User, 
@@ -21,7 +23,10 @@ import {
   ArrowUpRight, 
   Percent,
   Sparkles,
-  Loader2
+  Loader2,
+  Settings,
+  LogIn,
+  QrCode
 } from 'lucide-react';
 
 interface InvoiceItem {
@@ -31,8 +36,29 @@ interface InvoiceItem {
   rate: number;
 }
 
+const DEFAULT_SETTINGS: UserSettingsData = {
+  full_name: '',
+  business_name: 'Swift Fix Plumbing & Electrical',
+  business_phone: '+91 98765 43210',
+  business_address: '',
+  business_email: '',
+  logo_url: '',
+  upi_id: '',
+  default_currency: '₹',
+  default_tax_percent: 5,
+  default_notes: 'Payment due within 7 days. Thank you for your business!',
+  invoice_prefix: 'INV-2026-',
+  next_invoice_number: 1,
+};
+
 function InvoiceApp() {
   const searchParams = useSearchParams();
+
+  // Auth & Settings State
+  const [user, setUser] = useState<any>(null);
+  const [userSettings, setUserSettings] = useState<UserSettingsData>(DEFAULT_SETTINGS);
+  const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
 
   // Navigation / View state
   const [activeTab, setActiveTab] = useState<'editor' | 'preview'>('editor');
@@ -43,21 +69,23 @@ function InvoiceApp() {
   const [savedShortUrl, setSavedShortUrl] = useState('');
 
   // Business profile state
-  const [businessName, setBusinessName] = useState('Swift Fix Plumbing & Electrical');
-  const [businessPhone, setBusinessPhone] = useState('+91 98765 43210');
+  const [businessName, setBusinessName] = useState(DEFAULT_SETTINGS.business_name);
+  const [businessPhone, setBusinessPhone] = useState(DEFAULT_SETTINGS.business_phone);
+  const [businessAddress, setBusinessAddress] = useState('');
+  const [businessLogoUrl, setBusinessLogoUrl] = useState('');
   const [businessUpiId, setBusinessUpiId] = useState('');
-  const [currency, setCurrency] = useState('₹');
+  const [currency, setCurrency] = useState(DEFAULT_SETTINGS.default_currency);
 
   // Document metadata
-  const [docType, setDocType] = useState('Invoice'); // 'Invoice' | 'Quote'
-  const [invoiceNumber, setInvoiceNumber] = useState('INV-2026-084');
-  const [issueDate, setIssueDate] = useState('2026-11-15');
-  const [status, setStatus] = useState('Pending'); // 'Draft' | 'Pending' | 'Paid'
+  const [docType, setDocType] = useState('Invoice');
+  const [invoiceNumber, setInvoiceNumber] = useState('INV-2026-001');
+  const [issueDate, setIssueDate] = useState('2026-12-10');
+  const [status, setStatus] = useState('Pending');
 
   // Client Details
   const [clientName, setClientName] = useState('Michael Vance');
   const [clientPhone, setClientPhone] = useState('919876543210');
-  const [notes, setNotes] = useState('Payment due within 7 days. Thank you for your business!');
+  const [notes, setNotes] = useState(DEFAULT_SETTINGS.default_notes);
   
   // Line Items
   const [items, setItems] = useState<InvoiceItem[]>([
@@ -71,24 +99,91 @@ function InvoiceApp() {
   const [discountAmount, setDiscountAmount] = useState(150);
   const [origin, setOrigin] = useState('');
 
-  // Math calculations
-  const subtotal = useMemo(() => {
-    return items.reduce((acc, item) => {
-      const q = Number(item.quantity) || 0;
-      const r = Number(item.rate) || 0;
-      return acc + q * r;
-    }, 0);
-  }, [items]);
+  // Apply loaded settings to editor state
+  const applySettingsToEditor = (s: UserSettingsData) => {
+    setUserSettings(s);
+    if (s.business_name) setBusinessName(s.business_name);
+    if (s.business_phone) setBusinessPhone(s.business_phone);
+    setBusinessAddress(s.business_address || '');
+    setBusinessLogoUrl(s.logo_url || '');
+    setBusinessUpiId(s.upi_id || '');
+    if (s.default_currency) setCurrency(s.default_currency);
+    if (s.default_tax_percent !== undefined) setTaxPercent(Number(s.default_tax_percent) || 0);
+    if (s.default_notes) setNotes(s.default_notes);
 
-  const taxAmount = useMemo(() => {
-    const rate = Number(taxPercent) || 0;
-    return (subtotal * rate) / 100;
-  }, [subtotal, taxPercent]);
+    const prefix = s.invoice_prefix ?? 'INV-2026-';
+    const seq = s.next_invoice_number || 1;
+    setInvoiceNumber(`${prefix}${String(seq).padStart(3, '0')}`);
+  };
 
-  const grandTotal = useMemo(() => {
-    const disc = Number(discountAmount) || 0;
-    return Math.max(0, subtotal + taxAmount - disc);
-  }, [subtotal, taxAmount, discountAmount]);
+  // Load user settings from Supabase
+  const fetchUserSettings = async (userId: string) => {
+    const { data } = await supabase
+      .from('user_settings')
+      .select('*')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (data) {
+      applySettingsToEditor({
+        full_name: data.full_name || '',
+        business_name: data.business_name || DEFAULT_SETTINGS.business_name,
+        business_phone: data.business_phone || DEFAULT_SETTINGS.business_phone,
+        business_address: data.business_address || '',
+        business_email: data.business_email || '',
+        logo_url: data.logo_url || '',
+        upi_id: data.upi_id || '',
+        default_currency: data.default_currency || '₹',
+        default_tax_percent: Number(data.default_tax_percent ?? 5),
+        default_notes: data.default_notes || DEFAULT_SETTINGS.default_notes,
+        invoice_prefix: data.invoice_prefix ?? 'INV-2026-',
+        next_invoice_number: Number(data.next_invoice_number || 1),
+      });
+    }
+  };
+
+  // Auth listener & initial session check
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        fetchUserSettings(currentUser.id);
+      } else {
+        const savedProfile = localStorage.getItem('quickbill_business_profile');
+        if (savedProfile) {
+          try {
+            const parsed = JSON.parse(savedProfile);
+            if (parsed.businessName) setBusinessName(parsed.businessName);
+            if (parsed.businessPhone) setBusinessPhone(parsed.businessPhone);
+            if (parsed.businessUpiId) setBusinessUpiId(parsed.businessUpiId);
+          } catch (e) {
+            console.error('Failed to parse local profile', e);
+          }
+        }
+      }
+    });
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentUser = session?.user ?? null;
+      setUser(currentUser);
+      if (currentUser) {
+        fetchUserSettings(currentUser.id);
+      }
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // Auto-save guest profile to localStorage when logged out
+  useEffect(() => {
+    if (!user) {
+      localStorage.setItem(
+        'quickbill_business_profile',
+        JSON.stringify({ businessName, businessPhone, businessUpiId })
+      );
+    }
+  }, [user, businessName, businessPhone, businessUpiId]);
 
   // Set default issue date and client origin
   useEffect(() => {
@@ -130,6 +225,25 @@ function InvoiceApp() {
     }
   }, [searchParams]);
 
+  // Math calculations
+  const subtotal = useMemo(() => {
+    return items.reduce((acc, item) => {
+      const q = Number(item.quantity) || 0;
+      const r = Number(item.rate) || 0;
+      return acc + q * r;
+    }, 0);
+  }, [items]);
+
+  const taxAmount = useMemo(() => {
+    const rate = Number(taxPercent) || 0;
+    return (subtotal * rate) / 100;
+  }, [subtotal, taxPercent]);
+
+  const grandTotal = useMemo(() => {
+    const disc = Number(discountAmount) || 0;
+    return Math.max(0, subtotal + taxAmount - disc);
+  }, [subtotal, taxAmount, discountAmount]);
+
   // Item manipulations
   const handleAddItem = () => {
     const newItem: InvoiceItem = {
@@ -152,7 +266,13 @@ function InvoiceApp() {
     setItems((prev) => prev.filter((item) => item.id !== id));
   };
 
-  // Save invoice to Supabase and return the clean short link
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+    setUser(null);
+    setIsSettingsModalOpen(false);
+  };
+
+  // Save invoice via server API route and increment sequence number if logged in
   const saveInvoiceToSupabase = async (): Promise<string | null> => {
     setIsSaving(true);
     try {
@@ -163,6 +283,7 @@ function InvoiceApp() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           shortSlug,
+          userId: user?.id || null,
           clientName,
           clientPhone,
           invoiceNumber,
@@ -177,6 +298,8 @@ function InvoiceApp() {
           notes,
           businessName,
           businessPhone,
+          businessAddress,
+          businessLogoUrl,
           businessUpiId,
         }),
       });
@@ -187,6 +310,18 @@ function InvoiceApp() {
         console.error('Server save error:', result.error);
         alert(`Database error: ${result.error}`);
         return null;
+      }
+
+      if (user) {
+        const nextSeq = (userSettings.next_invoice_number || 1) + 1;
+        await supabase
+          .from('user_settings')
+          .update({ next_invoice_number: nextSeq })
+          .eq('user_id', user.id);
+
+        const updatedSettings = { ...userSettings, next_invoice_number: nextSeq };
+        setUserSettings(updatedSettings);
+        setInvoiceNumber(`${updatedSettings.invoice_prefix}${String(nextSeq).padStart(3, '0')}`);
       }
 
       const shortUrl = `${origin || window.location.origin}/i/${shortSlug}`;
@@ -214,7 +349,7 @@ function InvoiceApp() {
     return `Hello *${clientName || 'there'}*,\n\nHere is your *${docType} #${invoiceNumber}* from *${businessName}*:\n\n${itemsList ? `${itemsList}\n\n` : ''}💰 *Total Due:* *${currency}${grandTotal.toFixed(2)}*\n\n📄 *View & pay online:*\n${linkUrl}\n\n_${notes}_`;
   };
 
-  // Primary Action: Save to Supabase -> Generate Short Link -> Open WhatsApp
+  // Primary Action: Save -> Generate Short Link -> Open WhatsApp
   const handleSendWhatsApp = async () => {
     const shortUrl = await saveInvoiceToSupabase();
     if (!shortUrl) return;
@@ -250,46 +385,88 @@ function InvoiceApp() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-800 pb-28 font-sans antialiased">
+      {/* Modals */}
+      <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
+      <SettingsModal
+        isOpen={isSettingsModalOpen}
+        onClose={() => setIsSettingsModalOpen(false)}
+        user={user}
+        settings={userSettings}
+        onSaveSettings={(updated) => applySettingsToEditor(updated)}
+        onLogout={handleLogout}
+      />
+
       {/* Top Bar */}
       <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-4 py-3 shadow-sm">
-        <div className="max-w-xl mx-auto flex items-center justify-between">
+        <div className="max-w-xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center space-x-2">
-            <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-md shadow-emerald-500/20">
-              <Receipt className="w-5 h-5" />
-            </div>
+            {businessLogoUrl ? (
+              <img
+                src={businessLogoUrl}
+                alt={businessName}
+                className="w-9 h-9 rounded-xl object-cover border border-slate-200 shadow-xs"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-emerald-600 flex items-center justify-center text-white shadow-md shadow-emerald-500/20">
+                <Receipt className="w-5 h-5" />
+              </div>
+            )}
             <div>
               <h1 className="font-bold text-slate-900 text-base leading-tight">QuickBill</h1>
               <p className="text-[11px] font-medium text-emerald-600 flex items-center gap-1">
-                <Sparkles className="w-3 h-3" /> WhatsApp Quotes & Invoices
+                <Sparkles className="w-3 h-3" /> WhatsApp Invoices
               </p>
             </div>
           </div>
 
-          {/* View Mode Toggle Button: Hidden if opened by recipient */}
           {!isClientView && (
-            <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
-              <button
-                type="button"
-                onClick={() => setActiveTab('editor')}
-                className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  activeTab === 'editor'
-                    ? 'bg-white text-slate-900 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Edit3 className="w-3.5 h-3.5" /> Edit
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('preview')}
-                className={`flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
-                  activeTab === 'preview'
-                    ? 'bg-white text-emerald-700 shadow-sm'
-                    : 'text-slate-500 hover:text-slate-800'
-                }`}
-              >
-                <Eye className="w-3.5 h-3.5" /> Preview
-              </button>
+            <div className="flex items-center gap-1.5">
+              {/* View Mode Toggle */}
+              <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('editor')}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    activeTab === 'editor'
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Edit3 className="w-3.5 h-3.5" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('preview')}
+                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                    activeTab === 'preview'
+                      ? 'bg-white text-emerald-700 shadow-sm'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  <Eye className="w-3.5 h-3.5" /> Preview
+                </button>
+              </div>
+
+              {/* Account / Settings Button */}
+              {user ? (
+                <button
+                  type="button"
+                  onClick={() => setIsSettingsModalOpen(true)}
+                  className="p-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl border border-slate-200 transition-all"
+                  title="Account & Business Settings"
+                >
+                  <Settings className="w-4 h-4" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsAuthModalOpen(true)}
+                  className="flex items-center gap-1 px-2.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-xs font-bold rounded-xl border border-emerald-200 transition-all"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Log In</span>
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -380,9 +557,29 @@ function InvoiceApp() {
             {/* Sender & Receiver Card */}
             <div className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm space-y-4">
               <div className="space-y-2">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 uppercase tracking-wider">
-                  <Building2 className="w-3.5 h-3.5 text-emerald-600" /> Your Business
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-600 uppercase tracking-wider">
+                    <Building2 className="w-3.5 h-3.5 text-emerald-600" /> Your Business
+                  </div>
+                  {user ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsSettingsModalOpen(true)}
+                      className="text-[11px] font-semibold text-emerald-600 hover:underline"
+                    >
+                      Edit Logo & Defaults
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setIsAuthModalOpen(true)}
+                      className="text-[11px] font-semibold text-emerald-600 hover:underline"
+                    >
+                      Sign in to save logo
+                    </button>
+                  )}
                 </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
                     type="text"
@@ -398,13 +595,16 @@ function InvoiceApp() {
                     onChange={(e) => setBusinessPhone(e.target.value)}
                     className="w-full text-sm font-medium px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
                   />
-                  <input
-                    type="text"
-                    placeholder="Your UPI ID (e.g. name@okaxis or 9876543210@ybl)"
-                    value={businessUpiId}
-                    onChange={(e) => setBusinessUpiId(e.target.value)}
-                    className="w-full sm:col-span-2 text-sm font-medium px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
-                  />
+                  <div className="relative sm:col-span-2">
+                    <input
+                      type="text"
+                      placeholder="Your UPI ID for QR Payment (e.g. name@okaxis)"
+                      value={businessUpiId}
+                      onChange={(e) => setBusinessUpiId(e.target.value)}
+                      className="w-full text-sm font-mono pl-8 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-emerald-500/20"
+                    />
+                    <QrCode className="w-3.5 h-3.5 text-emerald-600 absolute left-2.5 top-3" />
+                  </div>
                 </div>
               </div>
 
@@ -591,9 +791,21 @@ function InvoiceApp() {
           <div className="space-y-4">
             <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-md relative overflow-hidden">
               <div className="flex justify-between items-start pb-4 border-b border-slate-100">
-                <div>
-                  <div className="text-base font-bold text-slate-900">{businessName}</div>
-                  <div className="text-xs text-slate-400">{businessPhone}</div>
+                <div className="flex items-start gap-3">
+                  {businessLogoUrl && (
+                    <img
+                      src={businessLogoUrl}
+                      alt={businessName}
+                      className="w-12 h-12 rounded-2xl object-cover border border-slate-200 shrink-0"
+                    />
+                  )}
+                  <div>
+                    <div className="text-base font-bold text-slate-900">{businessName}</div>
+                    <div className="text-xs text-slate-400">{businessPhone}</div>
+                    {businessAddress && (
+                      <div className="text-[11px] text-slate-400 mt-0.5 max-w-[200px]">{businessAddress}</div>
+                    )}
+                  </div>
                 </div>
                 <div className="text-right">
                   <span
@@ -727,7 +939,7 @@ function InvoiceApp() {
         )}
       </main>
 
-      {/* Floating Bottom Action Bar (hidden for recipient) */}
+      {/* Floating Bottom Action Bar */}
       {!isClientView && (
         <footer className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200 p-3 shadow-lg">
           <div className="max-w-xl mx-auto flex items-center gap-3">

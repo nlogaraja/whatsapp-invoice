@@ -27,17 +27,32 @@ async function InvoiceContent({ params }: PageProps) {
   return (
     <div className="max-w-xl mx-auto space-y-4">
       {/* Receipt Card */}
-      <div className="bg-white rounded-3xl p-6 border border-slate-200 shadow-md relative overflow-hidden">
+      <div className="print-card bg-white rounded-3xl p-6 border border-slate-200 shadow-md relative overflow-hidden">
         {/* Header */}
         <div className="flex justify-between items-start pb-4 border-b border-slate-100">
-          <div>
-            <div className="text-base font-bold text-slate-900">
-              {business.name || 'QuickBill Merchant'}
-            </div>
-            {business.phone && (
-              <div className="text-xs text-slate-400">{business.phone}</div>
+          <div className="flex items-start gap-3">
+            {business.logoUrl && (
+              <img
+                src={business.logoUrl}
+                alt={business.name || 'Logo'}
+                className="w-12 h-12 rounded-2xl object-cover border border-slate-200 shrink-0"
+              />
             )}
+            <div>
+              <div className="text-base font-bold text-slate-900">
+                {business.name || 'QuickBill Merchant'}
+              </div>
+              {business.phone && (
+                <div className="text-xs text-slate-400">{business.phone}</div>
+              )}
+              {business.address && (
+                <div className="text-[11px] text-slate-400 mt-0.5 max-w-[200px]">
+                  {business.address}
+                </div>
+              )}
+            </div>
           </div>
+
           <div className="text-right">
             <span
               className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
@@ -136,6 +151,7 @@ async function InvoiceContent({ params }: PageProps) {
             {invoice.notes}
           </div>
         )}
+
         {/* UPI QR Code, Pay Button & PDF Download */}
         <ReceiptActions
           upiId={business.upiId}
@@ -143,7 +159,8 @@ async function InvoiceContent({ params }: PageProps) {
           invoiceNumber={invoice.invoice_number}
           grandTotal={Number(invoice.grand_total)}
           currency={currency}
-          status={invoice.status}/>
+          status={invoice.status}
+        />
       </div>
     </div>
   );

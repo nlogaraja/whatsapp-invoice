@@ -36,6 +36,8 @@ export async function POST(request: Request) {
       businessName,
       businessPhone,
       businessUpiId,
+      businessAddress,
+      businessLogoUrl,
     } = body;
 
     let clientId = null;
@@ -83,6 +85,9 @@ export async function POST(request: Request) {
         name: businessName,
         phone: businessPhone,
         upiId: businessUpiId,
+        address: businessAddress,
+        logourl: businessLogoUrl,
+        upiid: businessUpiId,
       },
     });
 
